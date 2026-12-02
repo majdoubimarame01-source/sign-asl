@@ -1,0 +1,9 @@
+mediapipe==0.10.21
+opencv-contrib-python==4.11.0.86
+numpy>=1.26,<2
+torch>=2.4
+joblib>=1.4
+fastdtw==0.3.4
+pyttsx3>=2.90
+google-cloud-speech>=2.29,<3
+websocket-server>=0.6.4,<0.7

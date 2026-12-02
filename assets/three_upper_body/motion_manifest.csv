@@ -1,0 +1,14 @@
+﻿word,video_id,source,video_exists,fps,duration_ms,frames,frames_with_pose,frames_with_hands
+airplane,01729,mot/airplane/01729.mp4,True,29.97,1268,38,38,38
+car,09237,mot/car/09237.mp4,True,23.976,1668,40,40,35
+different,16192,mot/different/16192.mp4,True,29.97,2135,64,64,41
+father,21204,mot/father/21204.mp4,True,25.0,3320,83,83,47
+go,24943,mot/go/24943.mp4,True,29.97,2035,61,61,40
+i,28791,mot/i/28791.mp4,True,29.97,1001,30,30,30
+music,37364,mot/music/37364.mp4,True,29.97,3103,93,93,59
+play,43168,mot/play/43168.mp4,True,29.97,1068,32,32,29
+read,46267,mot/read/46267.mp4,True,29.97,2269,68,68,57
+sit,51916,mot/sit/51916.mp4,True,29.97,1735,52,52,46
+student,55337,mot/student/55337.mp4,True,29.97,3604,108,108,64
+teach,57059,mot/teach/57059.mp4,True,29.97,1401,42,42,30
+understand,60547,mot/understand/60547.mp4,True,30.004,2666,80,79,56
