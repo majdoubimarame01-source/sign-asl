@@ -1,0 +1,36 @@
+SignFlow avatar and fingerspelling animation assets
+===================================================
+
+Source repository: https://github.com/Leander-bai/SignFlow
+Source revision: 7ee8e6a713ea126c35c6b470336e22ec7efa47a0
+Retrieved: 2026-11-19
+
+Included files copied from client/public:
+- avatar.glb
+- animations/letters/A.fbx through Z.fbx
+
+The repository includes an MIT license in SIGNFLOW_LICENSE.txt. Its README
+describes avatar.glb as a Ready Player Me avatar and the FBX files as
+fingerspelling motion capture. The repository does not include separate
+per-file license or capture-attribution metadata for these binary assets.
+Keep this notice and verify the original asset terms before redistributing
+the model or animation files outside this educational project.
+
+Origin details checked in the copied files:
+- avatar.glb embeds asset.generator = "Ready Player Me" and
+  asset.copyright = "Ready Player Me". The SignFlow README identifies its
+  skeleton as Mixamo, but does not identify the specific avatar account or ID.
+- A.fbx through Z.fbx are described by the SignFlow README as fingerspelling
+  motion-capture clips. Their embedded FBX Creator field names the Blender
+  4.1.0 FBX exporter; Author, Subject, and Comment are empty. This records the
+  export tool, not the original motion-capture performer or source.
+
+Three.js renderer
+-----------------
+Three.js v0.183.1 and the required official GLTFLoader, FBXLoader,
+OrbitControls, curve, geometry, skeleton, and fflate helper modules are stored
+under vendor/three/. Their license is included in vendor/three/LICENSE.txt.
+
+The small local viewer in player/ is project code; it uses the public model
+and letter animations above. It does not include SignFlow's account, database,
+speech, or translation services.

@@ -13,8 +13,6 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from asl_pipeline.google_speech import start_google_speech_server
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ASSETS_ROOT = PROJECT_ROOT / "assets"
@@ -45,7 +43,6 @@ DTW_WORDS = {key: value["word"] for key, value in DTW_REFERENCES.items()}
 PREDICTION_EVENTS: deque[dict[str, object]] = deque(maxlen=100)
 PREDICTION_LOCK = threading.Lock()
 PREDICTION_COUNTER = 0
-SPEECH_WEBSOCKET_PORT = 8766
 
 
 @functools.lru_cache(maxsize=32)
@@ -102,9 +99,6 @@ class QuietStaticHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
-        if parsed.path == "/api/config":
-            self._send_json(200, {"speech_websocket_port": SPEECH_WEBSOCKET_PORT})
-            return
         if parsed.path.startswith("/api/sign-motion/"):
             self._send_sign_motion(unquote(parsed.path.rsplit("/", 1)[-1]))
             return
@@ -182,8 +176,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help="interface locale du serveur")
     parser.add_argument("--port", type=int, default=8765,
                         help="port HTTP du prototype (défaut : 8765)")
-    parser.add_argument("--speech-port", type=int, default=8766,
-                        help="port WebSocket vocal local (défaut : 8766)")
     parser.add_argument("--no-browser", action="store_true",
                         help="imprimer l'URL sans ouvrir le navigateur")
     return parser
@@ -191,7 +183,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Démarrer le serveur et ouvrir le prototype dans le navigateur."""
-    global SPEECH_WEBSOCKET_PORT
     args = build_parser().parse_args(argv)
     if not DEMO_PAGE.is_file():
         raise SystemExit(f"Page du prototype introuvable : {DEMO_PAGE}")
@@ -200,15 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     handler = functools.partial(QuietStaticHandler, directory=str(ASSETS_ROOT))
     server = ThreadingHTTPServer((args.host, args.port), handler)
     server.daemon_threads = True
-    SPEECH_WEBSOCKET_PORT = args.speech_port
-    try:
-        speech_server, speech_thread = start_google_speech_server(args.host, args.speech_port)
-    except RuntimeError as error:
-        server.server_close()
-        raise SystemExit(str(error)) from error
     url = f"http://{args.host}:{server.server_address[1]}/three_upper_body/"
     print(f"Prototype du buste 3D : {url}", flush=True)
-    print(f"Google Speech-to-Text (streaming) : ws://{args.host}:{args.speech_port}/speech", flush=True)
     print("Garde cette fenêtre ouverte; Ctrl+C arrête le serveur.", flush=True)
 
     if not args.no_browser:
@@ -220,9 +204,6 @@ def main(argv: list[str] | None = None) -> int:
         print("\nServeur du prototype arrêté.")
     finally:
         server.server_close()
-        speech_server.shutdown()
-        speech_server.server_close()
-        speech_thread.join(timeout=2)
     return 0
 
 

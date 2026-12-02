@@ -1,0 +1,37 @@
+VERSION PORTABLE — WEBCAM DE LETTRES ASL
+
+Contenu préparé depuis le projet source sans modifier celui-ci.
+Cette copie lance la reconnaissance des lettres avec le MLP A–Z pondéré.
+
+PRÉREQUIS
+- Windows 10/11
+- Python 3.12 installé et accessible avec la commande py
+- Une webcam accessible par OpenCV
+- Une connexion Internet pour installer les bibliothèques Python
+
+INSTALLATION (PowerShell, depuis ce dossier)
+  py -3.12 -m venv .venv
+  .\.venv\Scripts\python.exe -m pip install --upgrade pip
+  .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+LANCEMENT
+  .\.venv\Scripts\python.exe .\day7_webcam_demo.py --model .\models\mlp_bundle_A-Z_pondere.pt
+
+FICHIERS UTILISÉS
+- day7_webcam_demo.py : point d’entrée de la démo.
+- asl_pipeline : capture, landmarks, normalisation, MLP, suggestions et voix.
+- assets\mediapipe\hand_landmarker.task : détecteur de mains MediaPipe.
+- models\mlp_bundle_A-Z_pondere.pt : poids et paramètres du MLP (26 sorties).
+- requirements.txt : dépendances Python.
+
+Aucune image ni vidéo du dataset n’est nécessaire pour l’inférence webcam.
+Ne copie pas le dossier .venv vers un autre ordinateur : crée-le sur chaque PC.
+
+LIMITE À CONNAÎTRE
+Le code webcam traite J et Z comme des lettres en mouvement et ne les valide pas
+à partir d’une pose fixe.
+
+SI LA WEBCAM NE S’OUVRE PAS
+Autorise les applications de bureau à accéder à la caméra dans les paramètres
+Confidentialité et sécurité de Windows, puis ferme les applications qui utilisent
+la caméra et relance la commande.

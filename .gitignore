@@ -1,18 +1,47 @@
-__pycache__/
-*.py[cod]
-.venv/
+# Local Python environments and caches
 venv/
-node_modules/
-results/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+
+# Local source data and installed environment
 data/
-mot/
-*.mp4
-*.pickle
-assets/three_upper_body/motions/*.json
-.env
-.env.*
-!.env.example
-credentials*.json
-*.pem
-*.key
-*.p12
+**/data/
+venv/
+**/venv/
+**/.venv/
+**/__pycache__/
+**/node_modules/
+.qa_rapport_stage/
+*.log
+assets/mediapipe/hand_landmarker.task
+
+# Large generated runs are retained locally; only their human-readable indexes are shareable.
+results/*
+**/results/*
+!results/README.md
+!results/BASELINE.md
+*.pt
+
+# Keep raw datasets and exported model artifacts out of the public repository.
+**/mot/
+**/*.mp4
+**/*.mov
+**/*.avi
+**/*.pickle
+**/*.pkl
+**/*.npy
+**/*.npz
+**/*.zip
+
+# Include only the runtime models needed by the combined application.
+!assets/mediapipe/hand_landmarker.task
+!vf/combined/assets/mediapipe/*.task
+!vf/combined/models/mlp_bundle_A-Z_pondere.pt
+!lastversion asl_sign/assets/mediapipe/hand_landmarker.task
+!lastversion asl_sign/models/mlp_bundle_A-Z_pondere.pt
+
+# The former combined-app Git metadata is kept locally as a backup during migration.
+.git-vf-combined-backup/

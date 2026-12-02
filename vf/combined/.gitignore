@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+results/
+data/
+mot/
+*.mp4
+*.pickle
+.env
+.env.*
+!.env.example
+credentials*.json
+*.pem
+*.key
+*.p12

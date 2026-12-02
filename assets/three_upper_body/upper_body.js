@@ -25,7 +25,8 @@ const knownSignStatus = document.querySelector('#known-sign-status');
 const voiceToggle = document.querySelector('#voice-toggle');
 const voiceButtonLabel = document.querySelector('#voice-button-label');
 const voiceStatus = document.querySelector('#voice-status');
-const VOICE_SAMPLE_RATE = 16000;
+const SpeechRecognitionConstructor = window.SpeechRecognition || window.webkitSpeechRecognition;
+const VOICE_LANGUAGE = 'en-US';
 let renderer;
 let scene;
 let camera;
@@ -35,29 +36,20 @@ let signingHand;
 let restingHand;
 let headRig;
 let playbackGeneration = 0;
+let speechRecognition = null;
 let voiceIsListening = false;
 let voiceBaseText = '';
 let voiceCommittedText = '';
+let voiceRunFinal = '';
 let voiceInterimText = '';
-let voiceNoResultTimer = null;
-let voiceSocket = null;
-let voiceMediaStream = null;
-let voiceAudioContext = null;
-let voiceAudioSource = null;
-let voiceAudioProcessor = null;
-let voiceMuteNode = null;
-let voiceStopTimer = null;
-let voiceSessionId = 0;
+let voiceRestartTimer = null;
+let voiceErrorMessage = '';
 let predictionCursor = null;
 let pendingPredictedWords = [];
 let predictedWordPlaybackActive = false;
 let knownSignMotions = new Map();
 const knownSignMotionCache = new Map();
 let knownSignLoadPromise = Promise.resolve();
-const REST_ARM_X = { shoulder: 0.52, elbow: 0.74, wrist: 0.68 };
-const DYNAMIC_HAND_SPREAD = 0.22;
-const DYNAMIC_DEPTH_SCALE = 0.35;
-const HAND_WRIST_BLEND = 0.75;
 
 // Générer une microtexture discrète pour casser l'aspect plastique des surfaces lisses.
 function createSkinTextures() {
@@ -517,18 +509,6 @@ function solveElbowPosition(handData, wrist) {
   return shoulder.addScaledVector(direction, alongArm).addScaledVector(bend, height);
 }
 
-// Garder le poignet à l'intérieur de l'espace atteignable par le bras du modèle.
-function clampWristToArmReach(handData, wrist) {
-  const shoulder = new THREE.Vector3(...handData.shoulder);
-  const offset = wrist.clone().sub(shoulder);
-  const distance = offset.length();
-  const minimum = Math.abs(handData.upperArmLength - handData.forearmLength) + 0.01;
-  const maximum = handData.upperArmLength + handData.forearmLength - 0.02;
-  if (distance < 1e-8) return shoulder.add(new THREE.Vector3(0, minimum, 0));
-  const reachableDistance = THREE.MathUtils.clamp(distance, minimum, maximum);
-  return shoulder.add(offset.multiplyScalar(reachableDistance / distance));
-}
-
 // Tracer un pli discret sur la paume, côté caméra.
 function addPalmCrease(hand, side, points) {
   const curve = new THREE.CatmullRomCurve3(
@@ -785,17 +765,15 @@ function createUpperBody() {
 
   // Les bras avancent pour que les mains restent visibles devant le buste.
   for (const side of [-1, 1]) {
-    // Écarter les coudes et les poignets ouvre l'espace entre les deux mains
-    // et rend les formes des lettres plus lisibles dans la vue de face.
-    const shoulder = [side * REST_ARM_X.shoulder, 1.38, 0.0];
-    const elbow = [side * REST_ARM_X.elbow, 0.95, 0.27];
-    const wrist = [side * REST_ARM_X.wrist, 1.17, 0.67];
+    const shoulder = [side * 0.52, 1.38, 0.0];
+    const elbow = [side * 0.61, 1.02, 0.38];
+    const wrist = [side * 0.34, 1.17, 0.67];
     // Deltoïde plus intégré au thorax et bras qui s'affinent jusqu'au poignet.
     addEllipsoid(avatar, palette.shirt, shoulder, [0.19, 0.21, 0.205]);
     const upperArm = addCapsuleBetween(avatar, shoulder, elbow, 0.135, palette.shirt, 0.105);
     const elbowJoint = addEllipsoid(avatar, palette.skin, elbow, [0.082, 0.088, 0.082]);
     const forearm = addCapsuleBetween(avatar, elbow, wrist, 0.103, palette.skin, 0.067);
-    const wristJoint = addEllipsoid(avatar, palette.skin, wrist, [0.068, 0.063, 0.067]);
+    addEllipsoid(avatar, palette.skin, wrist, [0.068, 0.063, 0.067]);
 
     const hand = createHand(side);
     hand.group.position.set(wrist[0], wrist[1], wrist[2] + 0.035);
@@ -814,7 +792,6 @@ function createUpperBody() {
     hand.restBendDirection = hand.bendDirection.clone();
     hand.upperArm = upperArm;
     hand.forearm = forearm;
-    hand.wristJoint = wristJoint;
     hand.elbow = elbow;
     hand.elbowJoint = elbowJoint;
     avatar.add(hand.group);
@@ -986,7 +963,6 @@ function updateArm(handData) {
     handData.group.position.y,
     handData.group.position.z - handData.wristOffsetZ,
   ];
-  if (handData.wristJoint) handData.wristJoint.position.set(...wrist);
   const elbow = solveElbowPosition(handData, wrist);
   const elbowArray = elbow.toArray();
   handData.elbowJoint.position.copy(elbow);
@@ -1102,7 +1078,7 @@ function waitFor(ms, generation) {
 
 function normalizeMessage(text) {
   return text.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase()
-    .replace(/[’'`]/g, '').replace(/[^A-Z]+/g, ' ').trim().replace(/\s+/g, ' ');
+    .replace(/[^A-Z]+/g, ' ').trim().replace(/\s+/g, ' ');
 }
 
 async function loadKnownSignMotions() {
@@ -1206,53 +1182,25 @@ function validMotionArray(values, expectedLength) {
 }
 
 function fillMissingMotionFrames(frames, key, expectedLength) {
-  const pointCount = Math.floor(expectedLength / 3);
-  const values = frames.map(frame => {
-    const source = Array.isArray(frame[key]) ? frame[key] : [];
-    const row = Array(expectedLength).fill(0);
-    for (let pointIndex = 0; pointIndex < pointCount; pointIndex += 1) {
-      const offset = pointIndex * 3;
-      const point = source.slice(offset, offset + 3).map(Number);
-      const present = point.length === 3
-        && point.every(Number.isFinite)
-        && !point.every(value => Math.abs(value) < 1e-8);
-      if (present) row.splice(offset, 3, ...point);
-    }
-    return row;
-  });
+  const values = frames.map(frame => (
+    validMotionArray(frame[key], expectedLength)
+      ? frame[key].map(Number)
+      : null
+  ));
+  const validIndices = values.map((value, index) => value ? index : -1).filter(index => index >= 0);
+  if (!validIndices.length) return values.map(() => Array(expectedLength).fill(0));
 
-  // Réparer chaque point séparément : copie aux extrémités, interpolation
-  // linéaire entre le dernier point détecté avant le trou et le premier après.
-  for (let pointIndex = 0; pointIndex < pointCount; pointIndex += 1) {
-    const offset = pointIndex * 3;
-    const validIndices = [];
-    values.forEach((row, frameIndex) => {
-      const point = row.slice(offset, offset + 3);
-      if (!point.every(value => Math.abs(value) < 1e-8)) validIndices.push(frameIndex);
-    });
-    if (!validIndices.length) continue;
-
-    const first = validIndices[0];
-    for (let frameIndex = 0; frameIndex < first; frameIndex += 1) {
-      values[frameIndex].splice(offset, 3, ...values[first].slice(offset, offset + 3));
-    }
-
-    for (let pairIndex = 0; pairIndex < validIndices.length - 1; pairIndex += 1) {
-      const before = validIndices[pairIndex];
-      const after = validIndices[pairIndex + 1];
-      const start = values[before].slice(offset, offset + 3);
-      const end = values[after].slice(offset, offset + 3);
-      for (let frameIndex = before + 1; frameIndex < after; frameIndex += 1) {
-        const amount = (frameIndex - before) / (after - before);
-        values[frameIndex].splice(offset, 3, ...start.map((value, axis) => (
-          THREE.MathUtils.lerp(value, end[axis], amount)
-        )));
-      }
-    }
-
-    const last = validIndices.at(-1);
-    for (let frameIndex = last + 1; frameIndex < values.length; frameIndex += 1) {
-      values[frameIndex].splice(offset, 3, ...values[last].slice(offset, offset + 3));
+  for (let index = 0; index < values.length; index += 1) {
+    if (values[index]) continue;
+    const before = [...validIndices].reverse().find(candidate => candidate < index);
+    const after = validIndices.find(candidate => candidate > index);
+    if (before === undefined) values[index] = [...values[after]];
+    else if (after === undefined) values[index] = [...values[before]];
+    else {
+      const amount = (index - before) / (after - before);
+      values[index] = values[before].map((start, coordinate) => (
+        THREE.MathUtils.lerp(start, values[after][coordinate], amount)
+      ));
     }
   }
   return values;
@@ -1349,15 +1297,7 @@ function applyRecordedHandMotion(handData, handPoints, posePoints, scale) {
   const wristIndex = side > 0 ? 16 : 15;
   const shoulder = flatPoint(posePoints, shoulderIndex);
   const oppositeShoulder = flatPoint(posePoints, side > 0 ? 11 : 12);
-  const poseWrist = flatPoint(posePoints, wristIndex);
-  const handWrist = flatPoint(handPoints, 0);
-  const wrist = poseWrist && handWrist
-    ? new THREE.Vector3(
-      THREE.MathUtils.lerp(poseWrist.x, handWrist.x, HAND_WRIST_BLEND),
-      THREE.MathUtils.lerp(poseWrist.y, handWrist.y, HAND_WRIST_BLEND),
-      poseWrist.z,
-    )
-    : poseWrist ?? handWrist;
+  const wrist = flatPoint(posePoints, wristIndex) ?? flatPoint(handPoints, 0);
   const palmCenter = shoulder && oppositeShoulder
     ? shoulder.clone().add(oppositeShoulder).multiplyScalar(0.5)
     : new THREE.Vector3(0.5, 0.5, 0);
@@ -1365,35 +1305,24 @@ function applyRecordedHandMotion(handData, handPoints, posePoints, scale) {
   if (wrist) {
     const delta = wrist.clone().sub(palmCenter);
     const target = new THREE.Vector3(
-      THREE.MathUtils.clamp(-delta.x * scale + side * DYNAMIC_HAND_SPREAD, -0.9, 0.9),
+      THREE.MathUtils.clamp(-delta.x * scale, -0.82, 0.82),
       THREE.MathUtils.clamp(1.38 - delta.y * scale, 0.62, 2.16),
-      THREE.MathUtils.clamp(0.38 - delta.z * scale * DYNAMIC_DEPTH_SCALE, 0.16, 0.78),
-    );
-    const wristTarget = clampWristToArmReach(
-      handData,
-      new THREE.Vector3(target.x, target.y, target.z - handData.wristOffsetZ),
-    );
-    handData.group.position.set(
-      wristTarget.x,
-      wristTarget.y,
-      wristTarget.z + handData.wristOffsetZ,
+      THREE.MathUtils.clamp(0.38 - delta.z * scale, 0.16, 1.08),
     );
     const elbowIndex = side > 0 ? 14 : 13;
     const elbowLandmark = flatPoint(posePoints, elbowIndex);
     if (elbowLandmark) {
       const elbowDelta = elbowLandmark.clone().sub(palmCenter);
-      const elbowTarget = new THREE.Vector3(
-        -elbowDelta.x * scale + side * DYNAMIC_HAND_SPREAD * 0.55,
-        1.38 - elbowDelta.y * scale,
-        0.38 - elbowDelta.z * scale * DYNAMIC_DEPTH_SCALE,
-      );
+      const elbowTarget = new THREE.Vector3(-elbowDelta.x * scale, 1.38 - elbowDelta.y * scale, 0.38 - elbowDelta.z * scale);
       const shoulderPoint = new THREE.Vector3(...handData.shoulder);
-      const wristPoint = wristTarget.clone();
+      const wristPoint = target.clone();
+      wristPoint.z -= handData.wristOffsetZ;
       const armDirection = wristPoint.sub(shoulderPoint);
       const bend = elbowTarget.sub(shoulderPoint);
       bend.addScaledVector(armDirection, -bend.dot(armDirection) / Math.max(armDirection.lengthSq(), 1e-6));
       if (bend.lengthSq() > 1e-6) handData.bendDirection.copy(bend.normalize());
     }
+    handData.group.position.copy(target);
     updateArm(handData);
   }
 
@@ -1510,7 +1439,7 @@ async function spellWordLetters(word, generation, speed) {
 
 // Mettre à jour le champ avec les mots définitifs et le résultat provisoire en cours.
 function renderVoiceTranscript() {
-  const liveText = [voiceCommittedText, voiceInterimText]
+  const liveText = [voiceCommittedText, voiceRunFinal, voiceInterimText]
     .map(part => part.trim()).filter(Boolean).join(' ');
   messageInput.value = [voiceBaseText, liveText].filter(Boolean).join(' ').slice(0, messageInput.maxLength);
   messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
@@ -1526,249 +1455,137 @@ function updateVoiceControls() {
   if (!voiceIsListening) window.setTimeout(playNextPredictedWord, 0);
 }
 
-function stopVoiceCapture() {
-  if (voiceAudioProcessor) {
-    voiceAudioProcessor.onaudioprocess = null;
-    try { voiceAudioProcessor.disconnect(); } catch { /* Déjà déconnecté. */ }
-    voiceAudioProcessor = null;
-  }
-  if (voiceAudioSource) {
-    try { voiceAudioSource.disconnect(); } catch { /* Déjà déconnecté. */ }
-    voiceAudioSource = null;
-  }
-  if (voiceMuteNode) {
-    try { voiceMuteNode.disconnect(); } catch { /* Déjà déconnecté. */ }
-    voiceMuteNode = null;
-  }
-  if (voiceMediaStream) {
-    voiceMediaStream.getTracks().forEach(track => track.stop());
-    voiceMediaStream = null;
-  }
-  if (voiceAudioContext) {
-    const context = voiceAudioContext;
-    voiceAudioContext = null;
-    context.close().catch(() => {});
-  }
-}
+function startVoiceRecognitionRun() {
+  if (!voiceIsListening) return;
 
-function resampleAudio(input, sourceRate, targetRate = VOICE_SAMPLE_RATE) {
-  if (sourceRate === targetRate) return input;
-  const ratio = sourceRate / targetRate;
-  const output = new Float32Array(Math.floor(input.length / ratio));
-  for (let index = 0; index < output.length; index += 1) {
-    const start = Math.floor(index * ratio);
-    const end = Math.min(Math.floor((index + 1) * ratio), input.length);
-    let sum = 0;
-    for (let sample = start; sample < end; sample += 1) sum += input[sample];
-    output[index] = sum / Math.max(1, end - start);
-  }
-  return output;
-}
+  const recognition = new SpeechRecognitionConstructor();
+  speechRecognition = recognition;
+  recognition.lang = VOICE_LANGUAGE;
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.maxAlternatives = 1;
 
-function sendMicrophoneChunk(input) {
-  if (!voiceSocket || voiceSocket.readyState !== WebSocket.OPEN) return;
-  const samples = resampleAudio(input, voiceAudioContext.sampleRate);
-  if (!samples.length) return;
-  const pcm = new Int16Array(samples.length);
-  for (let index = 0; index < samples.length; index += 1) {
-    const value = Math.max(-1, Math.min(1, samples[index]));
-    pcm[index] = value < 0 ? value * 0x8000 : value * 0x7fff;
-  }
-  const bytes = new Uint8Array(pcm.buffer);
-  let binary = '';
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
-  }
-  voiceSocket.send(JSON.stringify({ type: 'audio', data: btoa(binary) }));
-}
+  recognition.onstart = () => {
+    voiceStatus.textContent = 'Écoute en anglais. Parle près du microphone.';
+  };
 
-function startMicrophoneProcessing() {
-  voiceAudioContext = new AudioContext();
-  voiceAudioSource = voiceAudioContext.createMediaStreamSource(voiceMediaStream);
-  voiceAudioProcessor = voiceAudioContext.createScriptProcessor(4096, 1, 1);
-  voiceMuteNode = voiceAudioContext.createGain();
-  voiceMuteNode.gain.value = 0;
-  voiceAudioProcessor.onaudioprocess = event => sendMicrophoneChunk(event.inputBuffer.getChannelData(0));
-  voiceAudioSource.connect(voiceAudioProcessor);
-  voiceAudioProcessor.connect(voiceMuteNode);
-  voiceMuteNode.connect(voiceAudioContext.destination);
-}
-
-function handleGoogleSpeechMessage(event, socket, session) {
-  if (socket !== voiceSocket || session !== voiceSessionId) return;
-  let payload;
-  try { payload = JSON.parse(event.data); } catch { return; }
-  if (payload.type === 'status') {
-    voiceStatus.textContent = payload.message || 'Connexion à Google Speech-to-Text…';
-    return;
-  }
-  if (payload.type === 'ready') {
-    voiceStatus.classList.remove('is-error');
-    voiceStatus.textContent = `Google Speech-to-Text prêt (${payload.language || 'en-US'}). Parle près du microphone.`;
-    window.clearTimeout(voiceNoResultTimer);
-    voiceNoResultTimer = window.setTimeout(() => {
-      if (voiceIsListening && socket === voiceSocket && !voiceCommittedText && !voiceInterimText) {
-        voiceStatus.classList.add('is-error');
-        voiceStatus.textContent = 'Aucun texte reçu. Vérifie le micro, la langue parlée et la connexion Google.';
-      }
-    }, 10000);
-    return;
-  }
-  if (payload.type === 'interim') {
-    window.clearTimeout(voiceNoResultTimer);
-    voiceStatus.classList.remove('is-error');
-    voiceInterimText = payload.transcript || '';
+  recognition.onresult = event => {
+    const finalParts = [];
+    const interimParts = [];
+    for (let index = 0; index < event.results.length; index += 1) {
+      const result = event.results[index];
+      const transcript = result[0]?.transcript?.trim();
+      if (!transcript) continue;
+      if (result.isFinal) finalParts.push(transcript);
+      else interimParts.push(transcript);
+    }
+    voiceRunFinal = finalParts.join(' ');
+    voiceInterimText = interimParts.join(' ');
     renderVoiceTranscript();
-    voiceStatus.textContent = voiceInterimText ? `En cours : ${voiceInterimText}` : 'Écoute en cours…';
-    return;
-  }
-  if (payload.type === 'final') {
-    window.clearTimeout(voiceNoResultTimer);
-    voiceStatus.classList.remove('is-error');
-    const transcript = (payload.transcript || '').trim();
-    if (transcript) voiceCommittedText = [voiceCommittedText, transcript].filter(Boolean).join(' ');
+    const currentWords = voiceInterimText || voiceRunFinal || voiceCommittedText;
+    voiceStatus.textContent = currentWords ? `Reconnu : ${currentWords}` : 'Écoute en cours…';
+  };
+
+  recognition.onerror = event => {
+    const messages = {
+      'not-allowed': 'Autorise le microphone dans les paramètres du navigateur, puis réessaie.',
+      'service-not-allowed': 'Le service de reconnaissance vocale est bloqué par le navigateur.',
+      'audio-capture': 'Aucun microphone utilisable n’a été trouvé.',
+      network: 'Le service vocal est indisponible. Vérifie la connexion Internet.',
+      'no-speech': 'Aucune parole détectée. Je reprends l’écoute…',
+      aborted: 'Écoute interrompue.',
+    };
+    if (event.error !== 'no-speech' && event.error !== 'aborted') {
+      voiceErrorMessage = messages[event.error] || `Erreur de reconnaissance vocale : ${event.error}.`;
+      voiceIsListening = false;
+      updateVoiceControls();
+      voiceStatus.classList.add('is-error');
+      voiceStatus.textContent = voiceErrorMessage;
+    }
+  };
+
+  recognition.onend = () => {
+    if (speechRecognition !== recognition) return;
+    voiceCommittedText = [voiceCommittedText, voiceRunFinal].filter(Boolean).join(' ').trim();
+    voiceRunFinal = '';
     voiceInterimText = '';
     renderVoiceTranscript();
-    voiceStatus.textContent = transcript ? `Reconnu : ${transcript}` : 'Écoute en cours…';
-    return;
-  }
-  if (payload.type === 'error') {
-    window.clearTimeout(voiceNoResultTimer);
+
+    if (voiceIsListening) {
+      voiceStatus.textContent = 'Petite pause détectée. Reprise de l’écoute…';
+      voiceRestartTimer = window.setTimeout(startVoiceRecognitionRun, 250);
+    } else {
+      updateVoiceControls();
+      voiceStatus.classList.toggle('is-error', Boolean(voiceErrorMessage));
+      voiceStatus.textContent = voiceErrorMessage
+        || 'Dictée arrêtée. Relis le texte, puis clique sur « Épeler ». ';
+      voiceErrorMessage = '';
+    }
+  };
+
+  try {
+    recognition.start();
+  } catch (error) {
     voiceIsListening = false;
-    stopVoiceCapture();
     updateVoiceControls();
     voiceStatus.classList.add('is-error');
-    voiceStatus.textContent = payload.message || 'Google Speech-to-Text a renvoyé une erreur.';
-    socket.close();
-    return;
-  }
-  if (payload.type === 'stopped') {
-    window.clearTimeout(voiceStopTimer);
-    if (voiceInterimText) voiceInterimText = '';
-    renderVoiceTranscript();
-    voiceStatus.textContent = 'Dictée arrêtée. Relis le texte, puis clique sur « Lire la phrase ». ';
-    socket.close();
+    voiceStatus.textContent = `Impossible de démarrer le microphone : ${error.message}`;
   }
 }
 
-function failVoiceSession(message, socket = voiceSocket) {
-  if (socket && socket !== voiceSocket) return;
-  window.clearTimeout(voiceNoResultTimer);
-  voiceIsListening = false;
-  stopVoiceCapture();
-  updateVoiceControls();
-  voiceStatus.classList.add('is-error');
-  voiceStatus.textContent = message;
-  if (voiceSocket) {
-    const activeSocket = voiceSocket;
-    voiceSocket = null;
-    try { activeSocket.close(); } catch { /* Connexion déjà fermée. */ }
-  }
-}
-
-async function startVoiceDictation() {
+function startVoiceDictation() {
   if (playButton.disabled) {
     voiceStatus.textContent = 'Arrête l’épellation en cours avant de lancer la dictée.';
     return;
   }
-  if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext || !window.WebSocket) {
+  if (!SpeechRecognitionConstructor) {
     voiceStatus.classList.add('is-error');
-    voiceStatus.textContent = 'Microphone/Web Audio non disponible. Ouvre la page sur localhost dans Chrome ou Edge.';
+    voiceStatus.textContent = 'Reconnaissance vocale non prise en charge. Ouvre cette page dans Chrome ou Edge.';
     return;
   }
 
-  const session = ++voiceSessionId;
   voiceBaseText = messageInput.value.trim();
   voiceCommittedText = '';
+  voiceRunFinal = '';
   voiceInterimText = '';
+  voiceErrorMessage = '';
   voiceStatus.classList.remove('is-error');
   voiceIsListening = true;
   updateVoiceControls();
-  voiceStatus.textContent = 'Demande d’accès au microphone…';
-
-  try {
-    const configResponse = await fetch('/api/config', { cache: 'no-store' });
-    if (!configResponse.ok) throw new Error('Configuration du serveur vocal introuvable. Relance avatar_demo.py.');
-    const config = await configResponse.json();
-    voiceMediaStream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    if (session !== voiceSessionId || !voiceIsListening) {
-      stopVoiceCapture();
-      return;
-    }
-
-    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${scheme}//${window.location.hostname}:${config.speech_websocket_port}/speech`);
-    voiceSocket = socket;
-    socket.onmessage = event => handleGoogleSpeechMessage(event, socket, session);
-    socket.onclose = () => {
-      if (socket !== voiceSocket || session !== voiceSessionId) return;
-      const expectedStop = !voiceIsListening;
-      voiceSocket = null;
-      stopVoiceCapture();
-      if (!expectedStop) failVoiceSession('Connexion au serveur vocal interrompue. Relance la dictée.');
-    };
-    socket.onerror = () => {
-      if (socket === voiceSocket && voiceIsListening) {
-        failVoiceSession('Impossible de joindre le serveur vocal local. Vérifie que le terminal de avatar_demo.py est toujours ouvert.');
-      }
-    };
-    socket.onopen = () => {
-      if (session !== voiceSessionId || !voiceIsListening) {
-        socket.close();
-        return;
-      }
-      try {
-        startMicrophoneProcessing();
-        voiceStatus.classList.remove('is-error');
-        voiceStatus.textContent = 'Micro actif. Connexion à Google Speech-to-Text…';
-      } catch (error) {
-        failVoiceSession(`Impossible de traiter le son du microphone : ${error.message}`, socket);
-      }
-    };
-  } catch (error) {
-    if (session !== voiceSessionId) return;
-    failVoiceSession(`Démarrage vocal impossible : ${error.message}`, null);
-  }
+  startVoiceRecognitionRun();
 }
 
 function stopVoiceDictation() {
   voiceIsListening = false;
-  window.clearTimeout(voiceNoResultTimer);
-  stopVoiceCapture();
+  voiceErrorMessage = '';
+  window.clearTimeout(voiceRestartTimer);
   updateVoiceControls();
-  voiceStatus.classList.remove('is-error');
-  voiceStatus.textContent = 'Finalisation de la dictée…';
-  if (voiceSocket?.readyState === WebSocket.OPEN) {
-    voiceSocket.send(JSON.stringify({ type: 'stop' }));
-    window.clearTimeout(voiceStopTimer);
-    voiceStopTimer = window.setTimeout(() => {
-      if (voiceSocket?.readyState === WebSocket.OPEN) voiceSocket.close();
-    }, 12000);
+  if (speechRecognition) {
+    try {
+      speechRecognition.stop();
+    } catch {
+      voiceStatus.textContent = 'Dictée arrêtée. Relis le texte, puis clique sur « Épeler ». ';
+    }
   } else {
-    voiceStatus.textContent = 'Dictée arrêtée. Relis le texte, puis clique sur « Lire la phrase ». ';
+    voiceStatus.textContent = 'Dictée arrêtée. Relis le texte, puis clique sur « Épeler ». ';
   }
 }
 
 function cancelVoiceDictation() {
-  voiceSessionId += 1;
   voiceIsListening = false;
-  window.clearTimeout(voiceNoResultTimer);
-  window.clearTimeout(voiceStopTimer);
-  stopVoiceCapture();
-  const activeSocket = voiceSocket;
-  voiceSocket = null;
-  if (activeSocket) {
+  window.clearTimeout(voiceRestartTimer);
+  const activeRecognition = speechRecognition;
+  speechRecognition = null;
+  if (activeRecognition) {
     try {
-      if (activeSocket.readyState === WebSocket.OPEN) activeSocket.send(JSON.stringify({ type: 'stop' }));
-      activeSocket.close();
+      activeRecognition.abort();
     } catch {
-      // L’effacement local reste prioritaire si le serveur est déjà déconnecté.
+      // Effacer le champ reste prioritaire si le navigateur a déjà arrêté l'écoute.
     }
   }
   voiceBaseText = '';
   voiceCommittedText = '';
+  voiceRunFinal = '';
   voiceInterimText = '';
   updateVoiceControls();
 }
@@ -1942,7 +1759,11 @@ function connectControls() {
     }
   });
 
-  voiceStatus.textContent = 'Google Speech-to-Text : configure le projet Google Cloud, puis autorise le microphone.';
+  if (!SpeechRecognitionConstructor) {
+    voiceToggle.disabled = true;
+    voiceStatus.classList.add('is-error');
+    voiceStatus.textContent = 'Reconnaissance vocale non prise en charge dans ce navigateur. Essaie Chrome ou Edge.';
+  }
 }
 
 // Ajouter une respiration, de petits mouvements de tête et des clignements naturels.

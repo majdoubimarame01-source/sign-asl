@@ -120,10 +120,9 @@ textarea:focus { border-color: rgba(89,223,180,.55); box-shadow: 0 0 0 3px rgba(
 .voice-controls { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 9px; }
 .button-voice { display: flex; align-items: center; justify-content: center; gap: 7px; color: #dce9f3; background: #1c2b39; border-color: rgba(89,223,180,.22); }
 .button-voice.is-listening { color: #09221c; background: var(--mint); border-color: var(--mint); }
-.voice-status { min-height: 18px; margin: 6px 2px 0; color: var(--quiet); font-size: 11px; line-height: 1.45; }
+.voice-status { min-height: 14px; margin: 5px 2px 0; color: var(--quiet); font-size: 9px; line-height: 1.45; }
 .voice-status.is-active { color: var(--mint); }
 .voice-status.is-error { color: #ffc4ba; }
-.voice-privacy { margin: 3px 2px 0; color: var(--quiet); font-size: 8px; line-height: 1.4; }
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
 .button { min-height: 38px; padding: 0 12px; border: 1px solid transparent; border-radius: 9px; cursor: pointer; font-size: 10px; font-weight: 700; transition: filter .15s, transform .15s; }
 .button:hover { filter: brightness(1.12); transform: translateY(-1px); }

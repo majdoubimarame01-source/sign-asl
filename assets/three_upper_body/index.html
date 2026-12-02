@@ -58,12 +58,11 @@
               <p class="eyebrow">01 · MESSAGE</p>
               <h2>Écris une phrase</h2>
             </div>
-            <span class="keyboard-hint">Ctrl + Entrée · lire la phrase</span>
+            <span class="keyboard-hint">Ctrl + Entrée · épeler</span>
           </div>
 
           <label class="sr-only" for="message">Texte à épeler</label>
-          <textarea id="message" maxlength="160" spellcheck="false" placeholder="Exemple : I'm student"></textarea>
-          <p class="keyboard-hint">Écris toute la phrase, puis clique sur « Lire la phrase » : les mots connus font leur mouvement, les autres sont épelés.</p>
+          <textarea id="message" maxlength="160" spellcheck="false">HELLO</textarea>
           <p id="webcam-bridge-status" class="webcam-bridge-status" role="status" aria-live="polite">
             Pont webcam DTW : en attente du premier signe reconnu.
           </p>
@@ -82,10 +81,9 @@
               <span aria-hidden="true">🎙</span><span id="voice-button-label">Dicter à la voix</span>
             </button>
           </div>
-          <p id="voice-status" class="voice-status" aria-live="polite">Google Speech-to-Text : configure le projet Google Cloud, puis autorise le microphone.</p>
-          <p class="voice-privacy">La voix est envoyée en direct à Google Cloud pour transcription. Aucun fichier audio n’est conservé par l’application.</p>
+          <p id="voice-status" class="voice-status" aria-live="polite">Dictée vocale anglaise pour l’épellation ASL.</p>
           <div class="button-row">
-            <button id="play" class="button button-primary" type="button"><span aria-hidden="true">▶</span> Lire la phrase</button>
+            <button id="play" class="button button-primary" type="button"><span aria-hidden="true">▶</span> Épeler</button>
             <button id="stop" class="button button-secondary" type="button">Arrêter</button>
             <button id="clear" class="button button-quiet" type="button">Effacer</button>
           </div>
@@ -113,13 +111,13 @@
 
           <div class="note-card">
             <strong>Prototype de gestes</strong>
-            <p>Les mots connus rejouent les landmarks extraits de leurs clips ; les lettres A–Z utilisent des poses procédurales. Fais vérifier les signes par une personne compétente en ASL.</p>
+            <p>Les poses servent à visualiser l’animation. Fais vérifier les formes par une personne compétente en ASL avant de les présenter comme exactes.</p>
           </div>
         </aside>
       </section>
 
       <footer class="page-footer">
-        Les signes présents sont rejoués depuis un clip de référence par retargeting de landmarks ; les autres mots sont épelés A–Z.
+        Le lecteur épelle des lettres isolées ; il ne traduit pas la grammaire ni les signes lexicaux de l’ASL.
       </footer>
     </main>
 
